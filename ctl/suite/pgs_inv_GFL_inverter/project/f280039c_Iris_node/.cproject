@@ -55,6 +55,7 @@
 									<listOptionValue builtIn="false" value="${PROJECT_LOC}/xplt"/>
 									<listOptionValue builtIn="false" value="${PROJECT_LOC}/sdpe_mgr"/>
 									<listOptionValue builtIn="false" value="${PROJECT_LOC}/../../sdpe_general"/>
+									<listOptionValue builtIn="false" value="${PROJECT_LOC}/../../../../../csp/c28x_syscfg/iris_280039c_board/oled_driver"/>
 									<listOptionValue builtIn="false" value="${COM_TI_C2000WARE_INSTALL_DIR}/device_support/f28003x/common/include"/>
 									<listOptionValue builtIn="false" value="${COM_TI_C2000WARE_INSTALL_DIR}/device_support/f28003x/headers/include"/>
 									<listOptionValue builtIn="false" value="${COM_TI_C2000WARE_INSTALL_DIR}/driverlib/f28003x/driverlib"/>
@@ -172,6 +173,11 @@
 									<listOptionValue builtIn="false" value="${PROJECT_LOC}/../../implement/common"/>
 									<listOptionValue builtIn="false" value="${PROJECT_LOC}/../../implement/f280039c_iris_node"/>
 									<listOptionValue builtIn="false" value="${CG_TOOL_ROOT}/include"/>
+									<listOptionValue builtIn="false" value="${PROJECT_LOC}/../../src"/>
+									<listOptionValue builtIn="false" value="${PROJECT_LOC}/xplt"/>
+									<listOptionValue builtIn="false" value="${PROJECT_LOC}/sdpe_mgr"/>
+									<listOptionValue builtIn="false" value="${PROJECT_LOC}/../../sdpe_general"/>
+									<listOptionValue builtIn="false" value="${PROJECT_LOC}/../../../../../csp/c28x_syscfg/iris_280039c_board/oled_driver"/>
 								</option>
 								<option IS_BUILTIN_EMPTY="false" IS_VALUE_EMPTY="false" id="com.ti.ccstudio.buildDefinitions.C2000_22.6.compilerID.DIAG_WARNING.1528014256" name="Treat diagnostic &lt;id&gt; as warning (--diag_warning, -pdsw)" superClass="com.ti.ccstudio.buildDefinitions.C2000_22.6.compilerID.DIAG_WARNING" valueType="stringList">
 									<listOptionValue builtIn="false" value="225"/>

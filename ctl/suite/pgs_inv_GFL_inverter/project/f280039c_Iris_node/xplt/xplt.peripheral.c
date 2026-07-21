@@ -15,6 +15,7 @@
 #include <xplt.peripheral.h>
 
 #include <core/dev/datalink.h>
+#include <core/dev/display/ht16k33.h>
 
 //=================================================================================================
 // definitions of peripheral
@@ -42,6 +43,23 @@ ptr_adc_channel_t idc;
 adc_gt idc_src;
 
 extern gpio_halt user_led;
+iic_halt iic_bus;
+ht16k33_dev_t ht16k33;
+
+static void initI2C(void)
+{
+    I2C_disableModule(I2CA_BASE);
+
+    I2C_initController(I2CA_BASE, DEVICE_SYSCLK_FREQ, 400000, I2C_DUTYCYCLE_33);
+    I2C_setBitCount(I2CA_BASE, I2C_BITCOUNT_8);
+    I2C_setTargetAddress(I2CA_BASE, HT16K33_DEFAULT_DEV_ADDR);
+    I2C_setEmulationMode(I2CA_BASE, I2C_EMULATION_FREE_RUN);
+
+    I2C_enableInterrupt(I2CA_BASE, I2C_INT_STOP_CONDITION | I2C_INT_REG_ACCESS_RDY);
+    I2C_enableFIFO(I2CA_BASE);
+    I2C_clearInterruptStatus(I2CA_BASE, I2C_INT_RXFF | I2C_INT_TXFF);
+    I2C_enableModule(I2CA_BASE);
+}
 
 //=================================================================================================
 // peripheral setup function
@@ -58,6 +76,13 @@ void setup_peripheral(void)
     // Test print function
     gmp_base_print(TEXT_STRING("Hello World!\r\n"));
     asm(" RPT #255 || NOP");
+
+    GPIO_setPadConfig(IRIS_IIC_I2CSDA_GPIO, GPIO_PIN_TYPE_PULLUP);
+    GPIO_setQualificationMode(IRIS_IIC_I2CSDA_GPIO, GPIO_QUAL_ASYNC);
+    GPIO_setPadConfig(IRIS_IIC_I2CSCL_GPIO, GPIO_PIN_TYPE_PULLUP);
+    GPIO_setQualificationMode(IRIS_IIC_I2CSCL_GPIO, GPIO_QUAL_ASYNC);
+    initI2C();
+    iic_bus = I2CA_BASE;
 
     // inverter side ADC
     ctl_init_tri_ptr_adc_channel(
@@ -133,6 +158,7 @@ interrupt void MainISR(void)
     // call GMP ISR  Controller operation callback function
     //
     gmp_base_ctl_step();
+    pgs_inv_ui_sample_measurements();
 
     //
     // Call GMP Timer

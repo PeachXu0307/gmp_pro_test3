@@ -24,6 +24,7 @@ extern "C"
 #include <ctl/component/interface/adc_ptr_channel.h>
 
 #include <core/dev/pil_core.h>
+#include <core/dev/display/ht16k33.h>
 
 //=================================================================================================
 // definitions of peripheral
@@ -49,6 +50,8 @@ extern ptr_adc_channel_t udc;
 extern adc_gt udc_src;
 extern ptr_adc_channel_t idc;
 extern adc_gt idc_src;
+extern iic_halt iic_bus;
+extern ht16k33_dev_t ht16k33;
 
 void flush_dl_tx_buffer(void);
 void flush_dl_rx_buffer(void);
