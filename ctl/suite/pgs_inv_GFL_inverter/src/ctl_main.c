@@ -29,12 +29,17 @@
 cia402_sm_t cia402_sm;
 
 // Control Law Core
-// Current controller, Power controller / Voltage controller
+// Inner current controller and rectifier DC-link voltage controller
 gfl_pq_ctrl_t pq_ctrl;
 inv_neg_ctrl_init_t gfl_neg_init;
 inv_neg_ctrl_t neg_current_ctrl;
 gfl_inv_ctrl_init_t gfl_init;
 gfl_inv_ctrl_t inv_ctrl;
+afe_dc_voltage_ctrl_t afe_ctrl;
+
+#if defined PGS_ENABLE_BUCK_STAGE
+pgs_buck_ctrl_t buck_ctrl;
+#endif
 
 // Input channel
 
@@ -55,7 +60,7 @@ volatile fast_gt flag_enable_adc_calibrator = 1;
 volatile fast_gt flag_enable_adc_calibrator = 0;
 #endif
 volatile fast_gt index_adc_calibrator = 0;
-uint32_t pq_loop_tick = 0;
+uint32_t pq_loop_tick = 0; // Kept for ABI compatibility with existing debug layouts.
 
 // User commands
 
@@ -83,6 +88,19 @@ void ctl_init()
 
     ctl_auto_tuning_gfl_inv(&gfl_init);
     ctl_init_gfl_inv(&inv_ctrl, &gfl_init);
+    // The generic GFL initializer currently configures only the three-phase
+    // ADC filters.  Initialize the DC channels suite-locally so the outer
+    // voltage loop never runs on an all-zero filter state.
+    ctl_init_filter_iir1_lpf(&inv_ctrl.filter_udc, gfl_init.fs, gfl_init.voltage_adc_fc);
+    ctl_init_filter_iir1_lpf(&inv_ctrl.filter_idc, gfl_init.fs, gfl_init.current_adc_fc);
+
+    // Keep the PQ block as a measurement source for UI PFm; it does not drive the new outer loop.
+    ctl_init_gfl_pq(&pq_ctrl, GFL_PQ_ACTIVE_KP, GFL_PQ_ACTIVE_KI, GFL_PQ_REACTIVE_KP, GFL_PQ_REACTIVE_KI,
+                    GFL_PQ_CURRENT_LIMIT_PU, GFL_PQ_LOOP_FREQUENCY_HZ);
+    ctl_attach_gfl_pq_to_core(&pq_ctrl, &inv_ctrl);
+    ctl_set_gfl_pq_ref(&pq_ctrl, float2ctrl(GFL_ACTIVE_POWER_REF_PU), float2ctrl(GFL_REACTIVE_POWER_REF_PU));
+    ctl_disable_gfl_pq_ctrl(&pq_ctrl);
+    pq_loop_tick = 0;
 
     ctl_auto_tuning_neg_inv(&gfl_neg_init, &gfl_init);
     ctl_init_neg_inv(&neg_current_ctrl, &gfl_neg_init);
@@ -99,14 +117,51 @@ void ctl_init()
                             float2ctrl(0.005));
 #endif // USING_NPC_MODULATOR
 
-    //
-    // Power controller
-    //
-    ctl_init_gfl_pq(&pq_ctrl, GFL_PQ_ACTIVE_KP, GFL_PQ_ACTIVE_KI, GFL_PQ_REACTIVE_KP, GFL_PQ_REACTIVE_KI,
-                    GFL_PQ_CURRENT_LIMIT_PU, GFL_PQ_LOOP_FREQUENCY_HZ);
-    ctl_attach_gfl_pq_to_core(&pq_ctrl, &inv_ctrl);
-    ctl_set_gfl_pq_ref(&pq_ctrl, float2ctrl(GFL_ACTIVE_POWER_REF_PU), float2ctrl(GFL_REACTIVE_POWER_REF_PU));
-    pq_loop_tick = 0;
+    // AFE DC-link voltage loop. Positive controller output is converted to a
+    // negative d-axis current because the GFL core defines positive current as
+    // flowing from the converter to the grid.
+    ctl_init_pid(&afe_ctrl.voltage_pid, GFL_DCBUS_VOLTAGE_KP, GFL_DCBUS_VOLTAGE_KI, 0,
+                 GFL_DCBUS_LOOP_FREQUENCY_HZ);
+    ctl_set_pid_limit(&afe_ctrl.voltage_pid, float2ctrl(GFL_RECTIFIER_CURRENT_LIMIT_PU),
+                      -float2ctrl(GFL_RECTIFIER_REGEN_LIMIT_PU));
+    ctl_set_pid_int_limit(&afe_ctrl.voltage_pid, float2ctrl(GFL_RECTIFIER_CURRENT_LIMIT_PU),
+                          -float2ctrl(GFL_RECTIFIER_REGEN_LIMIT_PU));
+    ctl_init_slope_limiter(&afe_ctrl.voltage_ramp, GFL_DCBUS_REFERENCE_SLEW_PU_S,
+                           -GFL_DCBUS_REFERENCE_SLEW_PU_S, GFL_DCBUS_LOOP_FREQUENCY_HZ);
+    afe_ctrl.voltage_ref_pu = float2ctrl(GFL_DCBUS_VOLTAGE_REF_PU);
+    afe_ctrl.power_factor_ref = float2ctrl(GFL_POWER_FACTOR_REF);
+    afe_ctrl.id_ref = 0;
+    afe_ctrl.iq_ref = 0;
+    afe_ctrl.loop_tick = 0;
+    afe_ctrl.flag_enable = 0;
+    afe_ctrl.fault_latched = 0;
+
+#if defined PGS_ENABLE_BUCK_STAGE
+    ctl_init_pid(&buck_ctrl.voltage_pid, BUCK_VOLTAGE_KP, BUCK_VOLTAGE_KI, 0, BUCK_VOLTAGE_LOOP_FREQUENCY_HZ);
+    ctl_set_pid_limit(&buck_ctrl.voltage_pid, float2ctrl(BUCK_CURRENT_LIMIT_PU), 0);
+    ctl_set_pid_int_limit(&buck_ctrl.voltage_pid, float2ctrl(BUCK_CURRENT_LIMIT_PU), 0);
+
+    ctl_init_pid(&buck_ctrl.current_pid, BUCK_CURRENT_KP, BUCK_CURRENT_KI, 0, CONTROLLER_FREQUENCY);
+    ctl_set_pid_limit(&buck_ctrl.current_pid, float2ctrl(BUCK_CURRENT_PI_LIMIT_PU),
+                      -float2ctrl(BUCK_CURRENT_PI_LIMIT_PU));
+    ctl_set_pid_int_limit(&buck_ctrl.current_pid, float2ctrl(BUCK_CURRENT_PI_LIMIT_PU),
+                          -float2ctrl(BUCK_CURRENT_PI_LIMIT_PU));
+
+    ctl_init_filter_iir1_lpf(&buck_ctrl.filter_v_in, CONTROLLER_FREQUENCY, BUCK_VOLTAGE_FILTER_FC_HZ);
+    ctl_init_filter_iir1_lpf(&buck_ctrl.filter_v_out, CONTROLLER_FREQUENCY, BUCK_VOLTAGE_FILTER_FC_HZ);
+    ctl_init_filter_iir1_lpf(&buck_ctrl.filter_i_L, CONTROLLER_FREQUENCY, BUCK_CURRENT_FILTER_FC_HZ);
+    ctl_init_slope_limiter(&buck_ctrl.voltage_ramp, BUCK_REFERENCE_SLEW_PU_S, -BUCK_REFERENCE_SLEW_PU_S,
+                           BUCK_VOLTAGE_LOOP_FREQUENCY_HZ);
+    ctl_init_buck_modulator(&buck_ctrl.modulator, BUCK_PWM_CMP_MAX, float2ctrl(BUCK_DUTY_MAX),
+                            float2ctrl(BUCK_DUTY_MIN));
+    buck_ctrl.voltage_ref_pu = float2ctrl(BUCK_OUTPUT_VOLTAGE_REF_PU);
+    buck_ctrl.current_ref_pu = 0;
+    buck_ctrl.voltage_loop_tick = 0;
+    buck_ctrl.ready_tick = 0;
+    buck_ctrl.flag_enable_request = 0;
+    buck_ctrl.flag_running = 0;
+    buck_ctrl.fault_latched = 0;
+#endif
 
 #if BUILD_LEVEL == 1
     // Voltage open loop, inverter
@@ -138,22 +193,23 @@ void ctl_init()
     ctl_enable_gfl_inv_pll(&inv_ctrl);
     ctl_set_gfl_inv_grid_connect(&inv_ctrl);
 
-    ctl_enable_gfl_inv_decouple(&inv_ctrl);
-    ctl_enable_gfl_inv_active_damp(&inv_ctrl);
-    ctl_enable_gfl_inv_lead_compensator(&inv_ctrl);
+    inv_ctrl.flag_enable_decouple = 1;
+    inv_ctrl.flag_enable_active_damping = 0;
+    inv_ctrl.flag_enable_lead_compensator = 1;
 
 #elif BUILD_LEVEL == 5
-    // Cascaded P/Q power loop -> d/q current loop, grid connected.
+    // Cascaded DC-link voltage loop -> d/q current loop, grid connected.
     ctl_set_gfl_inv_current_mode(&inv_ctrl);
     ctl_set_gfl_inv_current(&inv_ctrl, 0, 0);
 
     ctl_enable_neg_current_inv(&neg_current_ctrl);
     ctl_enable_gfl_inv_pll(&inv_ctrl);
     ctl_set_gfl_inv_grid_connect(&inv_ctrl);
-    ctl_enable_gfl_inv_decouple(&inv_ctrl);
-    ctl_enable_gfl_inv_active_damp(&inv_ctrl);
-    ctl_enable_gfl_inv_lead_compensator(&inv_ctrl);
-    ctl_enable_gfl_pq_ctrl(&pq_ctrl);
+    inv_ctrl.flag_enable_decouple = 1;
+    // The derivative-based active damper is deliberately left off until the
+    // real voltage-sensor noise and LC resonance are measured on hardware.
+    inv_ctrl.flag_enable_active_damping = 0;
+    inv_ctrl.flag_enable_lead_compensator = 1;
 
 #endif // BUILD_LEVEL
 
@@ -199,6 +255,153 @@ void ctl_mainloop(void)
     return;
 }
 
+void ctl_clear_afe_dc_voltage(void)
+{
+    ctl_clear_pid(&afe_ctrl.voltage_pid);
+    ctl_clear_slope_limiter(&afe_ctrl.voltage_ramp);
+    afe_ctrl.id_ref = 0;
+    afe_ctrl.iq_ref = 0;
+    afe_ctrl.loop_tick = 0;
+    afe_ctrl.flag_enable = 0;
+}
+
+void ctl_step_afe_dc_voltage(void)
+{
+    // Sync the UI-latched PFset command into the AFE outer loop.
+    afe_ctrl.power_factor_ref = g_pgs_inv_pf_set_user;
+
+    if (!afe_ctrl.flag_enable || afe_ctrl.fault_latched)
+    {
+        return;
+    }
+
+    if (inv_ctrl.filter_udc.out > float2ctrl(GFL_DCBUS_OVERVOLTAGE_PU))
+    {
+        afe_ctrl.fault_latched = 1;
+        afe_ctrl.flag_enable = 0;
+        ctl_fast_disable_output();
+        cia402_fault_request(&cia402_sm);
+        return;
+    }
+
+    ++afe_ctrl.loop_tick;
+    if (afe_ctrl.loop_tick < GFL_DCBUS_LOOP_DIVIDER)
+    {
+        return;
+    }
+    afe_ctrl.loop_tick = 0;
+
+    ctrl_gt v_ref = ctl_step_slope_limiter(&afe_ctrl.voltage_ramp, afe_ctrl.voltage_ref_pu);
+    ctrl_gt active_current =
+        ctl_step_pid_par(&afe_ctrl.voltage_pid, v_ref - inv_ctrl.filter_udc.out);
+
+    ctrl_gt pf = ctl_sat(afe_ctrl.power_factor_ref, float2ctrl(GFL_POWER_FACTOR_MAX),
+                         float2ctrl(GFL_POWER_FACTOR_MIN));
+    ctrl_gt pf_sq = ctl_mul(pf, pf);
+    ctrl_gt tan_phi = ctl_sqrt(ctl_div(float2ctrl(1.0f) - pf_sq, pf_sq));
+
+    // Reserve q-axis headroom so sqrt(id^2 + iq^2) never exceeds the
+    // converter current limit for any allowed PF setting.
+    ctrl_gt active_limit = ctl_mul(float2ctrl(GFL_RECTIFIER_CURRENT_LIMIT_PU), pf);
+    if (active_current > active_limit)
+    {
+        active_current = active_limit;
+        ctl_pid_clamping_correction_using_real_output(&afe_ctrl.voltage_pid, active_current);
+    }
+
+    afe_ctrl.id_ref = -active_current;
+    afe_ctrl.iq_ref = ctl_mul(active_current, tan_phi);
+    ctl_set_gfl_inv_current(&inv_ctrl, afe_ctrl.id_ref, afe_ctrl.iq_ref);
+}
+
+#if defined PGS_ENABLE_BUCK_STAGE
+void ctl_clear_buck_stage(void)
+{
+    ctl_clear_pid(&buck_ctrl.voltage_pid);
+    ctl_clear_pid(&buck_ctrl.current_pid);
+    ctl_clear_filter_iir1(&buck_ctrl.filter_v_in);
+    ctl_clear_filter_iir1(&buck_ctrl.filter_v_out);
+    ctl_clear_filter_iir1(&buck_ctrl.filter_i_L);
+    ctl_clear_slope_limiter(&buck_ctrl.voltage_ramp);
+    ctl_step_pwm_channel(&buck_ctrl.modulator.pwm, 0);
+    buck_ctrl.current_ref_pu = 0;
+    buck_ctrl.voltage_loop_tick = 0;
+    buck_ctrl.ready_tick = 0;
+    buck_ctrl.flag_enable_request = 0;
+    buck_ctrl.flag_running = 0;
+}
+
+void ctl_step_buck_stage(void)
+{
+    ctrl_gt v_in = ctl_step_filter_iir1(&buck_ctrl.filter_v_in, buck_vin.control_port.value);
+    ctrl_gt v_out = ctl_step_filter_iir1(&buck_ctrl.filter_v_out, buck_vout.control_port.value);
+    ctrl_gt i_L = ctl_step_filter_iir1(&buck_ctrl.filter_i_L, buck_il.control_port.value);
+
+    if (!buck_ctrl.flag_enable_request || buck_ctrl.fault_latched)
+    {
+        buck_ctrl.flag_running = 0;
+        buck_ctrl.ready_tick = 0;
+        ctl_step_pwm_channel(&buck_ctrl.modulator.pwm, 0);
+        return;
+    }
+
+    if ((v_out > float2ctrl(BUCK_OUTPUT_OVERVOLTAGE_PU)) ||
+        (ctl_abs(i_L) > float2ctrl(BUCK_HARD_CURRENT_TRIP_PU)))
+    {
+        buck_ctrl.fault_latched = 1;
+        buck_ctrl.flag_running = 0;
+        ctl_step_pwm_channel(&buck_ctrl.modulator.pwm, 0);
+        ctl_fast_disable_output();
+        cia402_fault_request(&cia402_sm);
+        return;
+    }
+
+    // Coordinate the two cascaded power stages: a momentary DC-link voltage
+    // above UVLO is not sufficient.  The AFE reference ramp must also be
+    // essentially complete, otherwise the Buck can load the passive-charge
+    // plateau before the rectifier voltage loop has authority.
+    ctrl_gt afe_ready_ref = ctl_mul(afe_ctrl.voltage_ref_pu, float2ctrl(0.98f));
+    if ((v_in < float2ctrl(BUCK_INPUT_UVLO_PU)) || !afe_ctrl.flag_enable || afe_ctrl.fault_latched ||
+        (afe_ctrl.voltage_ramp.out < afe_ready_ref))
+    {
+        buck_ctrl.flag_running = 0;
+        buck_ctrl.ready_tick = 0;
+        ctl_step_pwm_channel(&buck_ctrl.modulator.pwm, 0);
+        return;
+    }
+
+    if (buck_ctrl.ready_tick < BUCK_READY_DELAY_TICKS)
+    {
+        ++buck_ctrl.ready_tick;
+        ctl_step_pwm_channel(&buck_ctrl.modulator.pwm, 0);
+        return;
+    }
+    buck_ctrl.flag_running = 1;
+
+    ++buck_ctrl.voltage_loop_tick;
+    if (buck_ctrl.voltage_loop_tick >= BUCK_VOLTAGE_LOOP_DIVIDER)
+    {
+        buck_ctrl.voltage_loop_tick = 0;
+        ctrl_gt v_ref = ctl_step_slope_limiter(&buck_ctrl.voltage_ramp, buck_ctrl.voltage_ref_pu);
+        buck_ctrl.current_ref_pu = ctl_step_pid_par(&buck_ctrl.voltage_pid, v_ref - v_out);
+    }
+
+    // Output-voltage feed-forward leaves the current PI responsible only for
+    // the inductor voltage. Input-voltage division in the modulator then
+    // rejects DC-link variation without changing the loop gain.
+    ctrl_gt delta_v = ctl_step_pid_par(&buck_ctrl.current_pid, buck_ctrl.current_ref_pu - i_L);
+    ctrl_gt v_request = v_out + delta_v;
+    ctrl_gt v_request_max = ctl_mul(v_in, float2ctrl(BUCK_DUTY_MAX));
+    ctrl_gt v_request_limited = ctl_sat(v_request, v_request_max, 0);
+    if (v_request_limited != v_request)
+    {
+        ctl_pid_clamping_correction_using_real_output(&buck_ctrl.current_pid, v_request_limited - v_out);
+    }
+
+    ctl_step_buck_modulator(&buck_ctrl.modulator, v_request_limited, v_in);
+}
+#endif
+
 void gmp_pil_sim_step(const gmp_sim_rx_buf_t* rx, gmp_sim_tx_buf_t* tx)
 {
 #if defined ENABLE_GMP_DL_PIL_SIM
@@ -207,6 +410,9 @@ void gmp_pil_sim_step(const gmp_sim_rx_buf_t* rx, gmp_sim_tx_buf_t* tx)
     ctl_dispatch();
 
     ctl_output_callback_pil(tx);
+#else
+    (void)rx;
+    (void)tx;
 #endif // defined ENABLE_GMP_DL_PIL_SIM
 }
 
@@ -222,6 +428,13 @@ time_gt gmp_base_get_ctrl_tick(void)
 
 void ctl_enable_pwm()
 {
+    afe_ctrl.power_factor_ref = g_pgs_inv_pf_set_user;
+#if BUILD_LEVEL == 5
+    afe_ctrl.flag_enable = 1;
+#endif
+#if defined PGS_ENABLE_BUCK_STAGE
+    buck_ctrl.flag_enable_request = 1;
+#endif
     ctl_fast_enable_output();
 }
 
@@ -232,8 +445,40 @@ void ctl_disable_pwm()
     // clear controller here
     ctl_clear_gfl_inv(&inv_ctrl);
     ctl_clear_neg_inv(&neg_current_ctrl);
+    ctl_clear_afe_dc_voltage();
     ctl_clear_gfl_pq(&pq_ctrl);
     pq_loop_tick = 0;
+#if defined PGS_ENABLE_BUCK_STAGE
+    ctl_clear_buck_stage();
+#endif
+}
+
+fast_gt ctl_fault_recover_routine(void)
+{
+    // A fault-reset command is accepted only after the stored energy and
+    // current have fallen below conservative release thresholds.  The
+    // latched cause is cleared here, never by an ordinary PWM disable/enable.
+    if (inv_ctrl.filter_udc.out >=
+        ctl_mul(float2ctrl(GFL_DCBUS_OVERVOLTAGE_PU), float2ctrl(0.95f)))
+    {
+        return 0;
+    }
+
+#if defined PGS_ENABLE_BUCK_STAGE
+    if ((buck_ctrl.filter_v_out.out >=
+         ctl_mul(float2ctrl(BUCK_OUTPUT_OVERVOLTAGE_PU), float2ctrl(0.95f))) ||
+        (ctl_abs(buck_ctrl.filter_i_L.out) >=
+         ctl_mul(float2ctrl(BUCK_HARD_CURRENT_TRIP_PU), float2ctrl(0.50f))))
+    {
+        return 0;
+    }
+#endif
+
+    afe_ctrl.fault_latched = 0;
+#if defined PGS_ENABLE_BUCK_STAGE
+    buck_ctrl.fault_latched = 0;
+#endif
+    return 1;
 }
 
 fast_gt ctl_check_pll_locked(void)

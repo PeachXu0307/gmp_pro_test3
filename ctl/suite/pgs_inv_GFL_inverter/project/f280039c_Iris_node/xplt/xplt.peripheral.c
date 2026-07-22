@@ -42,6 +42,17 @@ adc_gt udc_src;
 ptr_adc_channel_t idc;
 adc_gt idc_src;
 
+#if defined PGS_ENABLE_BUCK_STAGE
+ptr_adc_channel_t buck_il;
+adc_gt buck_il_src;
+ptr_adc_channel_t buck_vin;
+adc_gt buck_vin_src;
+ptr_adc_channel_t buck_vout;
+adc_gt buck_vout_src;
+ptr_adc_channel_t buck_io;
+adc_gt buck_io_src;
+#endif
+
 extern gpio_halt user_led;
 iic_halt iic_bus;
 ht16k33_dev_t ht16k33;
@@ -133,6 +144,33 @@ void setup_peripheral(void)
         ctl_bias_calc_via_Vref_Vbias(CTRL_ADC_VOLTAGE_REF, CTRL_DC_CURRENT_BIAS),
         // ADC resolution, IQN
         12, 24);
+
+#if defined PGS_ENABLE_BUCK_STAGE
+    // Buck sampling: buck_vin=Um(ADC_CH3), buck_il=Im(ADC_CH4), buck_vout=Uo(ADC_CH5), buck_io=Io(ADC_CH6).
+    ctl_init_ptr_adc_channel(
+        &buck_vin, &buck_vin_src,
+        ctl_gain_calc_generic(BUCK_ADC_REFERENCE_V, BUCK_VOLTAGE_SENSITIVITY_V_V, CTRL_DCBUS_VOLTAGE),
+        ctl_bias_calc_via_Vref_Vbias(BUCK_ADC_REFERENCE_V, BUCK_VOLTAGE_BIAS_V),
+        12, 24);
+
+    ctl_init_ptr_adc_channel(
+        &buck_il, &buck_il_src,
+        ctl_gain_calc_generic(BUCK_ADC_REFERENCE_V, BUCK_CURRENT_SENSITIVITY_V_A, CTRL_CURRENT_BASE),
+        ctl_bias_calc_via_Vref_Vbias(BUCK_ADC_REFERENCE_V, BUCK_CURRENT_BIAS_V),
+        12, 24);
+
+    ctl_init_ptr_adc_channel(
+        &buck_vout, &buck_vout_src,
+        ctl_gain_calc_generic(BUCK_ADC_REFERENCE_V, BUCK_VOLTAGE_SENSITIVITY_V_V, CTRL_DCBUS_VOLTAGE),
+        ctl_bias_calc_via_Vref_Vbias(BUCK_ADC_REFERENCE_V, BUCK_VOLTAGE_BIAS_V),
+        12, 24);
+
+    ctl_init_ptr_adc_channel(
+        &buck_io, &buck_io_src,
+        ctl_gain_calc_generic(BUCK_ADC_REFERENCE_V, BUCK_CURRENT_SENSITIVITY_V_A, CTRL_CURRENT_BASE),
+        ctl_bias_calc_via_Vref_Vbias(BUCK_ADC_REFERENCE_V, BUCK_CURRENT_BIAS_V),
+        12, 24);
+#endif
 
     //
     // attach

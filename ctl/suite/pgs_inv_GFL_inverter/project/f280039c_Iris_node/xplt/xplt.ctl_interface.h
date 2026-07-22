@@ -26,25 +26,33 @@ extern "C"
 // Input Callback
 GMP_STATIC_INLINE void ctl_input_callback(void)
 {
-    // copy source ADC data
+    // ADC_CH1 -> Ui/Uab, ADC_CH2 -> Ii/Ia.
     vabc_src[phase_A] = ADC_readResult(INV_UA_RESULT_BASE, INV_UA);
-    vabc_src[phase_B] = ADC_readResult(INV_UB_RESULT_BASE, INV_UB);
-    vabc_src[phase_C] = ADC_readResult(INV_UC_RESULT_BASE, INV_UC);
+    vabc_src[phase_B] = 0;
+    vabc_src[phase_C] = 0;
 
     iabc_src[phase_A] = ADC_readResult(INV_IA_RESULT_BASE, INV_IA);
-    iabc_src[phase_B] = ADC_readResult(INV_IB_RESULT_BASE, INV_IB);
-    iabc_src[phase_C] = ADC_readResult(INV_IC_RESULT_BASE, INV_IC);
+    iabc_src[phase_B] = 0;
+    iabc_src[phase_C] = 0;
 
-    uuvw_src[phase_U] = ADC_readResult(INV_UU_RESULT_BASE, INV_UU);
-    uuvw_src[phase_V] = ADC_readResult(INV_UV_RESULT_BASE, INV_UV);
-    uuvw_src[phase_W] = ADC_readResult(INV_UW_RESULT_BASE, INV_UW);
+    // ADC_CH3 -> Um, ADC_CH4 -> Im, ADC_CH5 -> Uo, ADC_CH6 -> Io.
+    uuvw_src[phase_U] = ADC_readResult(BUCK_VIN_RESULT_BASE, BUCK_VIN);
+    uuvw_src[phase_V] = ADC_readResult(BUCK_VOUT_RESULT_BASE, BUCK_VOUT);
+    uuvw_src[phase_W] = 0;
 
-    iuvw_src[phase_U] = ADC_readResult(INV_IU_RESULT_BASE, INV_IU);
-    iuvw_src[phase_V] = ADC_readResult(INV_IV_RESULT_BASE, INV_IV);
-    iuvw_src[phase_W] = ADC_readResult(INV_IW_RESULT_BASE, INV_IW);
+    iuvw_src[phase_U] = ADC_readResult(BUCK_IL_RESULT_BASE, BUCK_IL);
+    iuvw_src[phase_V] = ADC_readResult(BUCK_IO_RESULT_BASE, BUCK_IO);
+    iuvw_src[phase_W] = 0;
 
     udc_src = ADC_readResult(INV_VBUS_RESULT_BASE, INV_VBUS);
     idc_src = ADC_readResult(INV_IBUS_RESULT_BASE, INV_IBUS);
+
+#if defined PGS_ENABLE_BUCK_STAGE
+    buck_vin_src = ADC_readResult(BUCK_VIN_RESULT_BASE, BUCK_VIN);
+    buck_il_src = ADC_readResult(BUCK_IL_RESULT_BASE, BUCK_IL);
+    buck_vout_src = ADC_readResult(BUCK_VOUT_RESULT_BASE, BUCK_VOUT);
+    buck_io_src = ADC_readResult(BUCK_IO_RESULT_BASE, BUCK_IO);
+#endif
 
     // invoke ADC p.u. routine
     ctl_step_tri_ptr_adc_channel(&iabc);
@@ -53,6 +61,12 @@ GMP_STATIC_INLINE void ctl_input_callback(void)
     ctl_step_tri_ptr_adc_channel(&uuvw);
     ctl_step_ptr_adc_channel(&idc);
     ctl_step_ptr_adc_channel(&udc);
+#if defined PGS_ENABLE_BUCK_STAGE
+    ctl_step_ptr_adc_channel(&buck_vin);
+    ctl_step_ptr_adc_channel(&buck_il);
+    ctl_step_ptr_adc_channel(&buck_vout);
+    ctl_step_ptr_adc_channel(&buck_io);
+#endif
 }
 
 // Output Callback
@@ -86,6 +100,12 @@ GMP_STATIC_INLINE void ctl_output_callback(void)
     EPWM_setCounterCompareValue(PHASE_W_BASE, EPWM_COUNTER_COMPARE_A, spwm.pwm_out[phase_W]);
 
 #endif // USING_NPC_MODULATOR
+
+#if defined PGS_ENABLE_BUCK_STAGE
+    // Buck PWM stage: IRIS_EPWM4(GPIO4/GPIO5) and IRIS_EPWM5(GPIO14/GPIO15).
+    EPWM_setCounterCompareValue(BUCK_PWM_A_BASE, EPWM_COUNTER_COMPARE_A, buck_ctrl.modulator.pwm.value);
+    EPWM_setCounterCompareValue(BUCK_PWM_B_BASE, EPWM_COUNTER_COMPARE_A, buck_ctrl.modulator.pwm.value);
+#endif
 
     // Monitor Port
 #if BUILD_LEVEL == 1
@@ -137,6 +157,10 @@ GMP_STATIC_INLINE void ctl_fast_enable_output()
     EPWM_clearTripZoneFlag(PHASE_U_BASE, EPWM_TZ_FORCE_EVENT_OST);
     EPWM_clearTripZoneFlag(PHASE_V_BASE, EPWM_TZ_FORCE_EVENT_OST);
     EPWM_clearTripZoneFlag(PHASE_W_BASE, EPWM_TZ_FORCE_EVENT_OST);
+#if defined PGS_ENABLE_BUCK_STAGE
+    EPWM_clearTripZoneFlag(BUCK_PWM_A_BASE, EPWM_TZ_FORCE_EVENT_OST);
+    EPWM_clearTripZoneFlag(BUCK_PWM_B_BASE, EPWM_TZ_FORCE_EVENT_OST);
+#endif
 
     ctl_enable_gfl_inv(&inv_ctrl);
 
@@ -157,6 +181,10 @@ GMP_STATIC_INLINE void ctl_fast_disable_output()
     EPWM_forceTripZoneEvent(PHASE_U_BASE, EPWM_TZ_FORCE_EVENT_OST);
     EPWM_forceTripZoneEvent(PHASE_V_BASE, EPWM_TZ_FORCE_EVENT_OST);
     EPWM_forceTripZoneEvent(PHASE_W_BASE, EPWM_TZ_FORCE_EVENT_OST);
+#if defined PGS_ENABLE_BUCK_STAGE
+    EPWM_forceTripZoneEvent(BUCK_PWM_A_BASE, EPWM_TZ_FORCE_EVENT_OST);
+    EPWM_forceTripZoneEvent(BUCK_PWM_B_BASE, EPWM_TZ_FORCE_EVENT_OST);
+#endif
 
     ctl_disable_gfl_inv(&inv_ctrl);
 

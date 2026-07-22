@@ -19,25 +19,32 @@ extern "C"
 // User project prefix code
 #include <sdpe_pgs_inv_gfl_common_settings.h>
 
-/* Existing IRIS SysConfig resource names assigned to GFL application roles. */
-#define PHASE_U_BASE IRIS_EPWM1_BASE
+/* 纭欢鏄犲皠锛氱涓�绾� AC-DC 涓夌浉 PWM 涓庣浜岀骇 Buck PWM銆� */
+#define PHASE_U_BASE IRIS_EPWM7_BASE
 #define PHASE_V_BASE IRIS_EPWM2_BASE
 #define PHASE_W_BASE IRIS_EPWM3_BASE
+#define BUCK_PWM_A_BASE IRIS_EPWM4_BASE
+#define BUCK_PWM_B_BASE IRIS_EPWM5_BASE
 #define PWM_ENABLE_PORT IRIS_GPIO2
 #define PWM_RESET_PORT IRIS_GPIO3
 #define BUZZER_PORT IRIS_GPIO1
+
+/* 纭欢鏄犲皠锛�6 璺� ADC 鐗╃悊閲忋��
+ * ADC_CH1 -> Ui/Uab, ADC_CH2 -> Ii/Ia,
+ * ADC_CH3 -> Um, ADC_CH4 -> Im, ADC_CH5 -> Uo, ADC_CH6 -> Io.
+ */
 #define INV_UA_RESULT_BASE ADC_CH1_RESULT_BASE
 #define INV_UA ADC_CH1
-#define INV_UB_RESULT_BASE ADC_CH2_RESULT_BASE
-#define INV_UB ADC_CH2
-#define INV_UC_RESULT_BASE ADC_CH3_RESULT_BASE
-#define INV_UC ADC_CH3
-#define INV_IA_RESULT_BASE ADC_CH4_RESULT_BASE
-#define INV_IA ADC_CH4
-#define INV_IB_RESULT_BASE ADC_CH5_RESULT_BASE
-#define INV_IB ADC_CH5
-#define INV_IC_RESULT_BASE ADC_CH6_RESULT_BASE
-#define INV_IC ADC_CH6
+#define INV_UB_RESULT_BASE ADC_CH1_RESULT_BASE
+#define INV_UB ADC_CH1
+#define INV_UC_RESULT_BASE ADC_CH1_RESULT_BASE
+#define INV_UC ADC_CH1
+#define INV_IA_RESULT_BASE ADC_CH2_RESULT_BASE
+#define INV_IA ADC_CH2
+#define INV_IB_RESULT_BASE ADC_CH2_RESULT_BASE
+#define INV_IB ADC_CH2
+#define INV_IC_RESULT_BASE ADC_CH2_RESULT_BASE
+#define INV_IC ADC_CH2
 #define INV_UU_RESULT_BASE ADC_CH9_RESULT_BASE
 #define INV_UU ADC_CH9
 #define INV_UV_RESULT_BASE ADC_CH10_RESULT_BASE
@@ -50,10 +57,18 @@ extern "C"
 #define INV_IV ADC_CH5
 #define INV_IW_RESULT_BASE ADC_CH6_RESULT_BASE
 #define INV_IW ADC_CH6
-#define INV_VBUS_RESULT_BASE ADC_CH7_RESULT_BASE
-#define INV_VBUS ADC_CH7
-#define INV_IBUS_RESULT_BASE ADC_CH8_RESULT_BASE
-#define INV_IBUS ADC_CH8
+#define INV_VBUS_RESULT_BASE ADC_CH3_RESULT_BASE
+#define INV_VBUS ADC_CH3
+#define INV_IBUS_RESULT_BASE ADC_CH4_RESULT_BASE
+#define INV_IBUS ADC_CH4
+#define BUCK_VIN_RESULT_BASE ADC_CH3_RESULT_BASE
+#define BUCK_VIN ADC_CH3
+#define BUCK_IL_RESULT_BASE ADC_CH4_RESULT_BASE
+#define BUCK_IL ADC_CH4
+#define BUCK_VOUT_RESULT_BASE ADC_CH5_RESULT_BASE
+#define BUCK_VOUT ADC_CH5
+#define BUCK_IO_RESULT_BASE ADC_CH6_RESULT_BASE
+#define BUCK_IO ADC_CH6
 #define SYSTEM_LED IRIS_LED1
 #define CONTROLLER_LED IRIS_LED2
 
@@ -77,6 +92,11 @@ extern "C"
  */
 #define PWM_MODULATOR_USING_NEGATIVE_LOGIC (1)
 
+/**
+ * @brief Enable the second-stage Buck hardware binding on F280039C IRIS.
+ */
+#define PGS_ENABLE_BUCK_STAGE
+
 //=================================================================================================
 /**
  * @brief Commissioning.
@@ -86,7 +106,7 @@ extern "C"
  * @brief Incremental control level; level 5 enables the cascaded P/Q power loop.
  *        Options: (1), (2), (3), (4), (5)
  */
-#define BUILD_LEVEL (3)
+#define BUILD_LEVEL (5)
 
 //=================================================================================================
 /**
@@ -94,16 +114,16 @@ extern "C"
  */
 
 /**
- * @brief Number of directly sampled phase currents.
+ * @brief Only Ia is wired in this target mapping; the second phase input is zero-filled in xplt.ctl_interface.h.
  *        Options: (2), (3)
  */
-#define GFL_CURRENT_SAMPLE_PHASE_MODE (3)
+#define GFL_CURRENT_SAMPLE_PHASE_MODE (2)
 
 /**
- * @brief Number of directly sampled phase voltages.
- *        Options: (2), (3)
+ * @brief ADC_CH1 samples Uab. Ubc is zero-filled in xplt.ctl_interface.h because no second line-voltage channel is wired.
+ *        Options: (1), (2), (3)
  */
-#define GFL_VOLTAGE_SAMPLE_PHASE_MODE (3)
+#define GFL_VOLTAGE_SAMPLE_PHASE_MODE (1)
 
 //=================================================================================================
 /**
@@ -229,6 +249,34 @@ extern "C"
  * @brief DC-link voltage sensing bias.
  */
 #define CTRL_DC_VOLTAGE_BIAS (0.0f)
+
+/**
+ * @brief Buck PWM and sensing parameters for F280039C IRIS hardware binding.
+ */
+#define BUCK_PWM_CMP_MAX (CTRL_PWM_CMP_MAX)
+#define BUCK_ADC_REFERENCE_V (CTRL_ADC_VOLTAGE_REF)
+#define BUCK_VOLTAGE_SENSITIVITY_V_V (CTRL_DC_VOLTAGE_SENSITIVITY)
+#define BUCK_VOLTAGE_BIAS_V (CTRL_DC_VOLTAGE_BIAS)
+#define BUCK_CURRENT_SENSITIVITY_V_A (CTRL_DC_CURRENT_SENSITIVITY)
+#define BUCK_CURRENT_BIAS_V (CTRL_DC_CURRENT_BIAS)
+#define BUCK_OUTPUT_VOLTAGE_REF_PU (36.0f / CTRL_DCBUS_VOLTAGE)
+#define BUCK_OUTPUT_OVERVOLTAGE_PU (38.0f / CTRL_DCBUS_VOLTAGE)
+#define BUCK_INPUT_UVLO_PU (68.0f / CTRL_DCBUS_VOLTAGE)
+#define BUCK_CURRENT_LIMIT_PU (0.32f)
+#define BUCK_HARD_CURRENT_TRIP_PU (0.38f)
+#define BUCK_CURRENT_PI_LIMIT_PU (0.30f)
+#define BUCK_DUTY_MAX (0.95f)
+#define BUCK_DUTY_MIN (0.02f)
+#define BUCK_VOLTAGE_LOOP_FREQUENCY_HZ (2000.0f)
+#define BUCK_VOLTAGE_LOOP_DIVIDER ((uint32_t)(CONTROLLER_FREQUENCY / BUCK_VOLTAGE_LOOP_FREQUENCY_HZ))
+#define BUCK_VOLTAGE_KP (3.42f)
+#define BUCK_VOLTAGE_KI (279.0f)
+#define BUCK_CURRENT_KP (0.534f)
+#define BUCK_CURRENT_KI (39.3f)
+#define BUCK_VOLTAGE_FILTER_FC_HZ (1500.0f)
+#define BUCK_CURRENT_FILTER_FC_HZ (5000.0f)
+#define BUCK_REFERENCE_SLEW_PU_S (1.0f)
+#define BUCK_READY_DELAY_TICKS ((uint32_t)(CONTROLLER_FREQUENCY * 0.05f))
 
 // User project tail code
 #if (BUILD_LEVEL < 1) || (BUILD_LEVEL > 5)

@@ -50,6 +50,18 @@ extern ptr_adc_channel_t udc;
 extern adc_gt udc_src;
 extern ptr_adc_channel_t idc;
 extern adc_gt idc_src;
+
+#if defined PGS_ENABLE_BUCK_STAGE
+extern ptr_adc_channel_t buck_il;
+extern adc_gt buck_il_src;
+extern ptr_adc_channel_t buck_vin;
+extern adc_gt buck_vin_src;
+extern ptr_adc_channel_t buck_vout;
+extern adc_gt buck_vout_src;
+extern ptr_adc_channel_t buck_io;
+extern adc_gt buck_io_src;
+#endif
+
 extern iic_halt iic_bus;
 extern ht16k33_dev_t ht16k33;
 

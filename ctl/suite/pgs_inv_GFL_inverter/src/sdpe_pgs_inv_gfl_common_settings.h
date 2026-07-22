@@ -82,14 +82,79 @@ extern "C"
  */
 
 /**
- * @brief Nominal grid phase-voltage magnitude in controller per unit.
+ * @brief Nominal phase-voltage peak for a 28 Vrms line-line source, in controller per unit.
  */
-#define GFL_GRID_VOLTAGE_PU (0.33f)
+#define GFL_GRID_VOLTAGE_PU ((28.0f * 0.81649658f) / CTRL_VOLTAGE_BASE)
 
 /**
  * @brief Nominal grid frequency in hertz.
  */
 #define GFL_GRID_FREQUENCY_HZ (50.0f)
+
+/**
+ * @brief AFE DC-link target in volts; selected to give the 36 V Buck stage about 50 percent duty at nominal operation.
+ */
+#define GFL_DCBUS_VOLTAGE_REF_V (70.0f)
+
+/**
+ * @brief AFE DC-link target in controller per unit.
+ */
+#define GFL_DCBUS_VOLTAGE_REF_PU (GFL_DCBUS_VOLTAGE_REF_V / CTRL_DCBUS_VOLTAGE)
+
+/**
+ * @brief AFE DC-link voltage-loop execution frequency.
+ */
+#define GFL_DCBUS_LOOP_FREQUENCY_HZ (1000.0f)
+
+/**
+ * @brief Current-ISR to AFE DC-link-loop divider.
+ */
+#define GFL_DCBUS_LOOP_DIVIDER ((uint32_t)(CONTROLLER_FREQUENCY / GFL_DCBUS_LOOP_FREQUENCY_HZ))
+
+/**
+ * @brief AFE voltage PI proportional gain, tuned for about 15 Hz bandwidth with the simulation DC-link capacitance.
+ */
+#define GFL_DCBUS_VOLTAGE_KP (3.0f)
+
+/**
+ * @brief AFE voltage PI integral gain in inverse seconds.
+ */
+#define GFL_DCBUS_VOLTAGE_KI (200.0f)
+
+/**
+ * @brief AFE DC-link soft-start ramp in per unit per second.
+ */
+#define GFL_DCBUS_REFERENCE_SLEW_PU_S (2.0f)
+
+/**
+ * @brief Circular peak dq-current limit; 0.35 pu equals 3.5 A peak with the current base of the simulation target.
+ */
+#define GFL_RECTIFIER_CURRENT_LIMIT_PU (0.35f)
+
+/**
+ * @brief Limited reverse active current for controlled DC-link discharge.
+ */
+#define GFL_RECTIFIER_REGEN_LIMIT_PU (0.02f)
+
+/**
+ * @brief Default input displacement power-factor magnitude.
+ */
+#define GFL_POWER_FACTOR_REF (1.0f)
+
+/**
+ * @brief Minimum accepted digital power-factor command.
+ */
+#define GFL_POWER_FACTOR_MIN (0.90f)
+
+/**
+ * @brief Maximum accepted digital power-factor command.
+ */
+#define GFL_POWER_FACTOR_MAX (1.00f)
+
+/**
+ * @brief Software DC-link overvoltage trip; independent hardware protection remains mandatory.
+ */
+#define GFL_DCBUS_OVERVOLTAGE_PU (79.5f / CTRL_DCBUS_VOLTAGE)
 
 /**
  * @brief P/Q outer-loop execution frequency in hertz.

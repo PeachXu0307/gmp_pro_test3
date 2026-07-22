@@ -316,6 +316,9 @@ epwm1.epwmDeadband_delayRED                                      = 50;
 epwm1.epwmDeadband_delayFED                                      = 50;
 epwm1.epwmTimebase_period                                        = 3000;
 epwm1.epwmCounterCompare_cmpA                                    = 1500;
+epwm1.epwm.$assign                                               = "EPWM2";
+epwm1.epwm.epwm_aPin.$assign                                     = "GPIO2";
+epwm1.epwm.epwm_bPin.$assign                                     = "GPIO3";
 
 epwm2.$name                                                      = "IRIS_EPWM2";
 epwm2.copyFrom                                                   = "IRIS_EPWM1";
