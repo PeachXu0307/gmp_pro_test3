@@ -16,7 +16,7 @@
 #define PGS_INV_UI_KEY_SET           21U
 
 #define PGS_INV_UI_DIGIT_COUNT       8U
-#define PGS_INV_UI_PF_DIGIT_OFFSET   4U
+#define PGS_INV_UI_PF_DIGIT_OFFSET   5U
 #define PGS_INV_UI_LAST_CURSOR       2U
 #define PGS_INV_UI_SEG_FLAG          0x80U
 #define PGS_INV_UI_PF_DP_RAM_ADDR    8U
@@ -24,7 +24,8 @@
 
 #define PGS_INV_UI_KEY_PRESS_COUNT   2U
 #define PGS_INV_UI_KEY_RELEASE_COUNT 2U
-#define PGS_INV_UI_ADC_CHANNELS      4U
+#define PGS_INV_UI_ADC_CHANNELS      6U
+#define PGS_INV_UI_ADC_FULL_SCALE    4096.0f
 #define PGS_INV_UI_POWER_EPSILON     0.001f
 
 typedef enum
@@ -35,11 +36,14 @@ typedef enum
 
 typedef enum
 {
-    /* UI logical channels: ADC_CH1->Ui, ADC_CH2->Ii, ADC_CH3->Uo, ADC_CH4->Io. */
+    /* UI logical channels: ADC_CH1->Ui, ADC_CH2->Ii, ADC_CH3->Um, ADC_CH4->Im,
+       ADC_CH5->Uo, ADC_CH6->Io. */
     PGS_INV_UI_ADC_CH1_UI = 0U,
     PGS_INV_UI_ADC_CH2_II = 1U,
-    PGS_INV_UI_ADC_CH3_UO = 2U,
-    PGS_INV_UI_ADC_CH4_IO = 3U
+    PGS_INV_UI_ADC_CH3_UM = 2U,
+    PGS_INV_UI_ADC_CH4_IM = 3U,
+    PGS_INV_UI_ADC_CH5_UO = 4U,
+    PGS_INV_UI_ADC_CH6_IO = 5U
 } pgs_inv_ui_adc_channel_t;
 
 typedef struct
@@ -55,6 +59,8 @@ typedef struct
 {
     float ui_v;
     float ii_a;
+    float um_v;
+    float im_a;
     float uo_v;
     float io_a;
     float pf_meas;
@@ -74,10 +80,18 @@ static volatile adc_gt pgs_inv_ui_adc_raw_latest[PGS_INV_UI_ADC_CHANNELS] = {0};
 static volatile float pgs_inv_ui_phys_sum[PGS_INV_UI_ADC_CHANNELS] = {0.0f};
 static pgs_inv_ui_meter_t pgs_inv_ui_meter = {0};
 static pgs_inv_ui_adc_cal_t pgs_inv_ui_adc_cal[PGS_INV_UI_ADC_CHANNELS] = {
-    {CTRL_VOLTAGE_BASE, 0.0f, 1.0f, 0.0f, 0U},
-    {CTRL_CURRENT_BASE, 0.0f, 1.0f, 0.0f, 0U},
-    {CTRL_VOLTAGE_BASE, 0.0f, 1.0f, 0.0f, 0U},
-    {CTRL_CURRENT_BASE, 0.0f, 1.0f, 0.0f, 0U},
+    {1.0f, 0.0f, CTRL_ADC_VOLTAGE_REF / (PGS_INV_UI_ADC_FULL_SCALE * CTRL_GRID_VOLTAGE_SENSITIVITY),
+     -CTRL_GRID_VOLTAGE_BIAS / CTRL_GRID_VOLTAGE_SENSITIVITY, 1U},
+    {1.0f, 0.0f, CTRL_ADC_VOLTAGE_REF / (PGS_INV_UI_ADC_FULL_SCALE * CTRL_GRID_CURRENT_SENSITIVITY),
+     -CTRL_GRID_CURRENT_BIAS / CTRL_GRID_CURRENT_SENSITIVITY, 1U},
+    {1.0f, 0.0f, CTRL_ADC_VOLTAGE_REF / (PGS_INV_UI_ADC_FULL_SCALE * CTRL_DC_VOLTAGE_SENSITIVITY),
+     -CTRL_DC_VOLTAGE_BIAS / CTRL_DC_VOLTAGE_SENSITIVITY, 1U},
+    {1.0f, 0.0f, CTRL_ADC_VOLTAGE_REF / (PGS_INV_UI_ADC_FULL_SCALE * CTRL_DC_CURRENT_SENSITIVITY),
+     -CTRL_DC_CURRENT_BIAS / CTRL_DC_CURRENT_SENSITIVITY, 1U},
+    {1.0f, 0.0f, CTRL_ADC_VOLTAGE_REF / (PGS_INV_UI_ADC_FULL_SCALE * CTRL_DC_VOLTAGE_SENSITIVITY),
+     -CTRL_DC_VOLTAGE_BIAS / CTRL_DC_VOLTAGE_SENSITIVITY, 1U},
+    {1.0f, 0.0f, CTRL_ADC_VOLTAGE_REF / (PGS_INV_UI_ADC_FULL_SCALE * CTRL_DC_CURRENT_SENSITIVITY),
+     -CTRL_DC_CURRENT_BIAS / CTRL_DC_CURRENT_SENSITIVITY, 1U},
 };
 
 static int32_t pgs_inv_ui_pf_set_centi = 100L;
@@ -127,6 +141,14 @@ static int32_t pgs_inv_ui_float_to_centi(float value)
         value = 0.0f;
     if (value > 1.0f)
         value = 1.0f;
+
+    return (int32_t)((value * 100.0f) + 0.5f);
+}
+
+static int32_t pgs_inv_ui_float_to_hundredth(float value)
+{
+    if (value < 0.0f)
+        value = 0.0f;
 
     return (int32_t)((value * 100.0f) + 0.5f);
 }
@@ -277,31 +299,51 @@ static float pgs_inv_ui_calc_pf_meas(void)
 
 void pgs_inv_ui_sample_measurements(void)
 {
-    float ui = pgs_inv_ui_convert_raw_channel(PGS_INV_UI_ADC_CH1_UI, vabc_src[phase_A],
+    adc_gt ui_raw = ADC_readResult(ADC_CH1_RESULT_BASE, ADC_CH1);
+    adc_gt ii_raw = ADC_readResult(ADC_CH2_RESULT_BASE, ADC_CH2);
+    adc_gt um_raw = ADC_readResult(ADC_CH3_RESULT_BASE, ADC_CH3);
+    adc_gt im_raw = ADC_readResult(ADC_CH4_RESULT_BASE, ADC_CH4);
+    adc_gt uo_raw = ADC_readResult(ADC_CH5_RESULT_BASE, ADC_CH5);
+    adc_gt io_raw = ADC_readResult(ADC_CH6_RESULT_BASE, ADC_CH6);
+    float ui = pgs_inv_ui_convert_raw_channel(PGS_INV_UI_ADC_CH1_UI, ui_raw,
                                               (float)vabc.control_port.value.dat[phase_A]);
-    float ii = pgs_inv_ui_convert_raw_channel(PGS_INV_UI_ADC_CH2_II, iabc_src[phase_A],
+    float ii = pgs_inv_ui_convert_raw_channel(PGS_INV_UI_ADC_CH2_II, ii_raw,
                                               (float)iabc.control_port.value.dat[phase_A]);
-    float uo = pgs_inv_ui_convert_raw_channel(PGS_INV_UI_ADC_CH3_UO, udc_src, (float)udc.control_port.value);
-    float io = pgs_inv_ui_convert_raw_channel(PGS_INV_UI_ADC_CH4_IO, idc_src, (float)idc.control_port.value);
+    float um = pgs_inv_ui_convert_raw_channel(PGS_INV_UI_ADC_CH3_UM, um_raw,
+                                              (float)vabc.control_port.value.dat[phase_C]);
+    float im = pgs_inv_ui_convert_raw_channel(PGS_INV_UI_ADC_CH4_IM, im_raw,
+                                              (float)iabc.control_port.value.dat[phase_A]);
+    float uo = pgs_inv_ui_convert_raw_channel(PGS_INV_UI_ADC_CH5_UO, uo_raw,
+                                              (float)iabc.control_port.value.dat[phase_B]);
+    float io = pgs_inv_ui_convert_raw_channel(PGS_INV_UI_ADC_CH6_IO, io_raw,
+                                              (float)iabc.control_port.value.dat[phase_C]);
 
     if (ui < 0.0f)
         ui = -ui;
     if (ii < 0.0f)
         ii = -ii;
+    if (um < 0.0f)
+        um = -um;
+    if (im < 0.0f)
+        im = -im;
     if (uo < 0.0f)
         uo = -uo;
     if (io < 0.0f)
         io = -io;
 
-    pgs_inv_ui_adc_raw_latest[PGS_INV_UI_ADC_CH1_UI] = vabc_src[phase_A];
-    pgs_inv_ui_adc_raw_latest[PGS_INV_UI_ADC_CH2_II] = iabc_src[phase_A];
-    pgs_inv_ui_adc_raw_latest[PGS_INV_UI_ADC_CH3_UO] = udc_src;
-    pgs_inv_ui_adc_raw_latest[PGS_INV_UI_ADC_CH4_IO] = idc_src;
+    pgs_inv_ui_adc_raw_latest[PGS_INV_UI_ADC_CH1_UI] = ui_raw;
+    pgs_inv_ui_adc_raw_latest[PGS_INV_UI_ADC_CH2_II] = ii_raw;
+    pgs_inv_ui_adc_raw_latest[PGS_INV_UI_ADC_CH3_UM] = um_raw;
+    pgs_inv_ui_adc_raw_latest[PGS_INV_UI_ADC_CH4_IM] = im_raw;
+    pgs_inv_ui_adc_raw_latest[PGS_INV_UI_ADC_CH5_UO] = uo_raw;
+    pgs_inv_ui_adc_raw_latest[PGS_INV_UI_ADC_CH6_IO] = io_raw;
 
     pgs_inv_ui_phys_sum[PGS_INV_UI_ADC_CH1_UI] += ui;
     pgs_inv_ui_phys_sum[PGS_INV_UI_ADC_CH2_II] += ii;
-    pgs_inv_ui_phys_sum[PGS_INV_UI_ADC_CH3_UO] += uo;
-    pgs_inv_ui_phys_sum[PGS_INV_UI_ADC_CH4_IO] += io;
+    pgs_inv_ui_phys_sum[PGS_INV_UI_ADC_CH3_UM] += um;
+    pgs_inv_ui_phys_sum[PGS_INV_UI_ADC_CH4_IM] += im;
+    pgs_inv_ui_phys_sum[PGS_INV_UI_ADC_CH5_UO] += uo;
+    pgs_inv_ui_phys_sum[PGS_INV_UI_ADC_CH6_IO] += io;
     pgs_inv_ui_adc_sample_count++;
 }
 
@@ -329,8 +371,10 @@ static void pgs_inv_ui_update_meter(void)
 
     pgs_inv_ui_meter.ui_v = sum_snapshot[PGS_INV_UI_ADC_CH1_UI] / (float)count;
     pgs_inv_ui_meter.ii_a = sum_snapshot[PGS_INV_UI_ADC_CH2_II] / (float)count;
-    pgs_inv_ui_meter.uo_v = sum_snapshot[PGS_INV_UI_ADC_CH3_UO] / (float)count;
-    pgs_inv_ui_meter.io_a = sum_snapshot[PGS_INV_UI_ADC_CH4_IO] / (float)count;
+    pgs_inv_ui_meter.um_v = sum_snapshot[PGS_INV_UI_ADC_CH3_UM] / (float)count;
+    pgs_inv_ui_meter.im_a = sum_snapshot[PGS_INV_UI_ADC_CH4_IM] / (float)count;
+    pgs_inv_ui_meter.uo_v = sum_snapshot[PGS_INV_UI_ADC_CH5_UO] / (float)count;
+    pgs_inv_ui_meter.io_a = sum_snapshot[PGS_INV_UI_ADC_CH6_IO] / (float)count;
     pgs_inv_ui_meter.pf_meas = pgs_inv_ui_calc_pf_meas();
 
     pgs_inv_ui_meter.po_w = pgs_inv_ui_meter.uo_v * pgs_inv_ui_meter.io_a;
@@ -380,41 +424,49 @@ static void pgs_inv_ui_render_oled(void)
 {
     char str_buf[32];
     int32_t ui_dv;
-    int32_t ii_da;
+    int32_t ii_ca;
+    int32_t um_dv;
+    int32_t im_ca;
     int32_t uo_dv;
-    int32_t io_da;
+    int32_t io_ca;
     int32_t pf_meas_centi;
     int32_t eta_dpct;
 
     pgs_inv_ui_update_meter();
 
     ui_dv = pgs_inv_ui_float_to_tenth(pgs_inv_ui_meter.ui_v);
-    ii_da = pgs_inv_ui_float_to_tenth(pgs_inv_ui_meter.ii_a);
+    ii_ca = pgs_inv_ui_float_to_hundredth(pgs_inv_ui_meter.ii_a);
+    um_dv = pgs_inv_ui_float_to_tenth(pgs_inv_ui_meter.um_v);
+    im_ca = pgs_inv_ui_float_to_hundredth(pgs_inv_ui_meter.im_a);
     uo_dv = pgs_inv_ui_float_to_tenth(pgs_inv_ui_meter.uo_v);
-    io_da = pgs_inv_ui_float_to_tenth(pgs_inv_ui_meter.io_a);
+    io_ca = pgs_inv_ui_float_to_hundredth(pgs_inv_ui_meter.io_a);
     pf_meas_centi = pgs_inv_ui_float_to_centi(pgs_inv_ui_meter.pf_meas);
     eta_dpct = pgs_inv_ui_float_to_tenth(pgs_inv_ui_meter.eta_pct);
 
     sprintf(str_buf, "Ui:   %2ld.%1ld V  ", ui_dv / 10L, ui_dv % 10L);
     oled_show_str(0, 0, str_buf);
 
-    sprintf(str_buf, "Ii:   %2ld.%1ld A  ", ii_da / 10L, ii_da % 10L);
+    sprintf(str_buf, "Ii:   %1ld.%02ld A  ", ii_ca / 100L, ii_ca % 100L);
     oled_show_str(0, 1, str_buf);
 
-    sprintf(str_buf, "Uo:   %2ld.%1ld V  ", uo_dv / 10L, uo_dv % 10L);
+    sprintf(str_buf, "Um:   %2ld.%1ld V  ", um_dv / 10L, um_dv % 10L);
     oled_show_str(0, 2, str_buf);
 
-    sprintf(str_buf, "Io:   %2ld.%1ld A  ", io_da / 10L, io_da % 10L);
+    sprintf(str_buf, "Im:   %1ld.%02ld A  ", im_ca / 100L, im_ca % 100L);
     oled_show_str(0, 3, str_buf);
 
-    sprintf(str_buf, "PFset: %1ld.%02ld  ", pgs_inv_ui_pf_set_centi / 100L, pgs_inv_ui_pf_set_centi % 100L);
+    sprintf(str_buf, "Uo:   %2ld.%1ld V  ", uo_dv / 10L, uo_dv % 10L);
     oled_show_str(0, 4, str_buf);
 
-    sprintf(str_buf, "PFmeas:%1ld.%02ld  ", pf_meas_centi / 100L, pf_meas_centi % 100L);
+    sprintf(str_buf, "Io:   %1ld.%02ld A  ", io_ca / 100L, io_ca % 100L);
     oled_show_str(0, 5, str_buf);
 
-    sprintf(str_buf, "Eta:   %2ld.%1ld %%  ", eta_dpct / 10L, eta_dpct % 10L);
+    sprintf(str_buf, "PF:%1ld.%02ld PFm:%1ld.%02ld", pgs_inv_ui_pf_set_centi / 100L,
+            pgs_inv_ui_pf_set_centi % 100L, pf_meas_centi / 100L, pf_meas_centi % 100L);
     oled_show_str(0, 6, str_buf);
+
+    sprintf(str_buf, "Eta:  %2ld.%1ld %%   ", eta_dpct / 10L, eta_dpct % 10L);
+    oled_show_str(0, 7, str_buf);
 }
 
 static void pgs_inv_ui_enter_setting_state(void)
@@ -477,11 +529,13 @@ gmp_task_status_t tsk_pgs_inv_ui_key(gmp_task_t* tsk)
         {
             cia402_send_cmd(&cia402_sm, CIA402_CMD_DISABLE_VOLTAGE);
             pgs_inv_ui_output_enabled = 0U;
+            GPIO_WritePin(CONTROLLER_LED, 1);
         }
         else
         {
             cia402_send_cmd(&cia402_sm, CIA402_CMD_ENABLE_OPERATION);
             pgs_inv_ui_output_enabled = 1U;
+            GPIO_WritePin(CONTROLLER_LED, 0);
         }
         break;
 

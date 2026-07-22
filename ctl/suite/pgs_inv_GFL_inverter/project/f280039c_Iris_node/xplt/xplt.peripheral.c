@@ -146,6 +146,9 @@ void setup_peripheral(void)
         &iabc.control_port, &vabc.control_port);
 
     user_led = SYSTEM_LED;
+    GPIO_WritePin(BUZZER_PORT, 0);
+    GPIO_WritePin(SYSTEM_LED, 1);
+    GPIO_WritePin(CONTROLLER_LED, 1);
 }
 
 //=================================================================================================
@@ -164,14 +167,6 @@ interrupt void MainISR(void)
     // Call GMP Timer
     //
     gmp_step_system_tick();
-
-    //
-    // Blink LED
-    //
-    if (gmp_base_get_system_tick() % 1000 < 500)
-        GPIO_WritePin(SYSTEM_LED, 0);
-    else
-        GPIO_WritePin(SYSTEM_LED, 1);
 
     //
     // Clear the interrupt flag
@@ -197,10 +192,12 @@ void reset_controller(void)
 {
     int i = 0;
 
+    GPIO_WritePin(BUZZER_PORT, 0);
     GPIO_WritePin(PWM_RESET_PORT, 0);
 
     for(i=0;i<10000;++i);
 
+    GPIO_WritePin(BUZZER_PORT, 0);
     GPIO_WritePin(PWM_RESET_PORT, 1);
 
 }

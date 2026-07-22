@@ -135,21 +135,19 @@ gmp_task_status_t tsk_blink(gmp_task_t* tsk)
 {
     GMP_UNUSED_VAR(tsk);
 
-    gmp_base_print(TEXT_STRING("Hello World!\r\n"));
-
-    static fast_gt led_stat = 0;
-    if (led_stat == 0)
-    {
-        led_stat = 1;
-        gmp_hal_gpio_write(user_led, 0);
-    }
-    else
-    {
-        led_stat = 0;
-        gmp_hal_gpio_write(user_led, 1);
-    }
+#ifndef SPECIFY_PC_ENVIRONMENT
+    gmp_hal_gpio_write(user_led, 1);
+#endif // SPECIFY_PC_ENVIRONMENT
 
     return GMP_TASK_DONE;
+}
+
+void beep_on(void)
+{
+}
+
+void beep_off(void)
+{
 }
 
 void send_monitor_data(void);
@@ -170,7 +168,7 @@ gmp_scheduler_t sched;
 // tasks list
 gmp_task_t tasks[] = {
     // name,     task,      period(ms),  init_phase, is_enabled, pParam
-    {"blink_led", tsk_blink, 1000, 0, 1, NULL},
+    {"blink_led", tsk_blink, 1000, 0, 0, NULL},
     {"dl_online", tsk_dl_debug_device, 2, 0, 1, NULL},
     {"monitor_data", tsk_monitor, 2, 0, 1, NULL},
 #if !defined SPECIFY_PC_ENVIRONMENT

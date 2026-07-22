@@ -140,6 +140,8 @@ GMP_STATIC_INLINE void ctl_fast_enable_output()
 
     ctl_enable_gfl_inv(&inv_ctrl);
 
+    GPIO_WritePin(BUZZER_PORT, 0);
+
     // PWM enable
     GPIO_WritePin(PWM_ENABLE_PORT, 1);
 
@@ -157,6 +159,8 @@ GMP_STATIC_INLINE void ctl_fast_disable_output()
     EPWM_forceTripZoneEvent(PHASE_W_BASE, EPWM_TZ_FORCE_EVENT_OST);
 
     ctl_disable_gfl_inv(&inv_ctrl);
+
+    GPIO_WritePin(BUZZER_PORT, 0);
 
     // PWM disable
     GPIO_WritePin(PWM_ENABLE_PORT, 0);
